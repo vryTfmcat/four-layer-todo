@@ -909,6 +909,7 @@ export default class FourLayerTodoPlugin extends Plugin {
   // Every file mutation shares this queue so a card move cannot race another
   // command or a Vault event refresh.
   private markdownMutationQueue: Promise<void> = Promise.resolve();
+  private pendingLinkedNoteRenames = 0;
   private manualTaskLoad: Promise<FileIndexDiagnostics> | null = null;
   private readonly taskMetadata = new Map<
     string,
@@ -970,6 +971,11 @@ export default class FourLayerTodoPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (file) => scheduleIfRelevant(file.path)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       scheduleIfRelevant(file.path, oldPath);
+      if (file instanceof TFile && file.extension === "md" && oldPath && oldPath !== file.path) {
+        void this.syncLinkedNotePathOnRename(oldPath, file.path).catch((error: unknown) => {
+          console.error("四层待办: sync linkedNotePath on rename failed", error);
+        });
+      }
     }));
 
     this.addRibbonIcon("layers", this.t("打开四层待办"), () => {
@@ -1884,6 +1890,49 @@ export default class FourLayerTodoPlugin extends Plugin {
       await this.refreshFileIndex(false);
     });
     await this.moveFileTaskById(taskId, target);
+  }
+
+  private syncLinkedNotePathOnRename(oldPath: string, newPath: string): Promise<void> {
+    if (!this.workspaceState) return Promise.resolve();
+    const hasMatch = getTaskRecords(this.workspaceState).some(
+      (record) => !record.task.readOnlyConflict && record.task.linkedNotePath === oldPath,
+    );
+    // A queued rename may make this old path relevant before this operation runs.
+    if (!hasMatch && this.pendingLinkedNoteRenames === 0) return Promise.resolve();
+
+    this.pendingLinkedNoteRenames += 1;
+    return this.enqueueMarkdownMutation(async () => {
+      if (!this.workspaceState) return;
+      const matchingRecords = getTaskRecords(this.workspaceState).filter(
+        (record) => !record.task.readOnlyConflict && record.task.linkedNotePath === oldPath,
+      );
+      if (matchingRecords.length === 0) return;
+
+      let updated = false;
+      for (const record of matchingRecords) {
+        const taskPath = this.taskPaths.get(record.task.id);
+        if (!taskPath) continue;
+        const taskFile = this.app.vault.getAbstractFileByPath(taskPath);
+        if (!(taskFile instanceof TFile)) continue;
+        if (this.isArchivedMarkdownPath(taskFile.path) || newPath === taskFile.path) continue;
+        let fileUpdated = false;
+        await this.app.fileManager.processFrontMatter(
+          taskFile,
+          (frontmatter: Record<string, unknown>) => {
+            if (frontmatter.linkedNotePath === oldPath) {
+              frontmatter.linkedNotePath = newPath;
+              fileUpdated = true;
+            }
+          },
+        );
+        if (fileUpdated) updated = true;
+      }
+      if (updated) {
+        await this.refreshFileIndex();
+      }
+    }).finally(() => {
+      this.pendingLinkedNoteRenames -= 1;
+    });
   }
 
   private archiveFileTask(taskId: string): Promise<void> {

@@ -1,3 +1,7 @@
+## 0.1.18 — 2026-12-07
+
+- Keep active task cards linked to their associated Markdown notes when those notes are renamed or moved in Obsidian.
+
 ## 0.1.17 — 2026-12-07
 
 - Preserve incoming links when task notes are renamed, moved, or archived, according to Obsidian's link update setting.
