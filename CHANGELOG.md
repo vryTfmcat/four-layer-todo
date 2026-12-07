@@ -1,3 +1,7 @@
+## 0.1.17 — 2026-12-07
+
+- Preserve incoming links when task notes are renamed, moved, or archived, according to Obsidian's link update setting.
+
 ## 0.1.16 — 2026-11-01
 
 - Add a language-aware interactive demo link in Settings.
