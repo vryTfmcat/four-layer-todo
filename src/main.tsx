@@ -1460,7 +1460,7 @@ export default class FourLayerTodoPlugin extends Plugin {
       const path = this.taskPaths.get(record.task.id);
       if (path) whiteboardPathToTaskId.set(path, record.task.id);
     }
-    // Vault.rename need not update Canvas links before this refresh. Accept the
+    // The host may not have rewritten Canvas links by this refresh. Accept the
     // old path only for this rename, and only while its task is still active.
     if (
       canvasRename &&
@@ -1752,7 +1752,7 @@ export default class FourLayerTodoPlugin extends Plugin {
         this.t("未命名待办"),
       );
       if (targetPath !== file.path) {
-        await this.app.vault.rename(file, targetPath);
+        await this.app.fileManager.renameFile(file, targetPath);
         const moved = this.app.vault.getAbstractFileByPath(targetPath);
         if (moved instanceof TFile) file = moved;
       }
@@ -1839,7 +1839,7 @@ export default class FourLayerTodoPlugin extends Plugin {
       if (occupied && targetPath !== file.path) {
         throw new Error(this.t("目标位置已经存在同名文件"));
       }
-      if (targetPath !== file.path) await this.app.vault.rename(file, targetPath);
+      if (targetPath !== file.path) await this.app.fileManager.renameFile(file, targetPath);
       const moved = this.app.vault.getAbstractFileByPath(targetPath);
       if (moved instanceof TFile) {
         const content = await this.app.vault.read(moved);
@@ -1904,7 +1904,7 @@ export default class FourLayerTodoPlugin extends Plugin {
         (candidate) => Boolean(this.app.vault.getAbstractFileByPath(candidate)),
         this.t("未命名待办"),
       );
-      await this.app.vault.rename(file, targetPath);
+      await this.app.fileManager.renameFile(file, targetPath);
       await this.refreshFileIndex();
       if (wasCanvas) await this.syncNativeCanvasAfterTaskCommit();
     });

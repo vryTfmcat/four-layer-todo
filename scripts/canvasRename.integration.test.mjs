@@ -30,7 +30,8 @@ function method(name) {
   return text;
 }
 const methods = ['scanActiveTaskGroups', 'refreshFileIndex', 'readCanvasLayoutFromFile',
-  'updateFileTask', 'syncNativeCanvasAfterTaskCommit', 'syncNativeCanvas'];
+  'updateFileTask', 'moveFileTaskById', 'archiveFileTask',
+  'syncNativeCanvasAfterTaskCommit', 'syncNativeCanvas'];
 const code = stripTypeScriptTypes(`class Subject {\n${methods.map(method).join('\n')}\n}`, { mode: 'strip' });
 class TFile {
   constructor(path) { this.setPath(path); this.stat = { ctime: 1 }; }
@@ -50,6 +51,8 @@ const dependencies = {
   getString: fs.frontmatterString, getNumber: fs.frontmatterNumber,
   getTaskLocationFromPath: fs.getFileTaskPlacement,
   parseTaskNote: fs.parseFileTask, serializeTaskNote: fs.serializeFileTask,
+  getTaskRecords: state => state.canvasCards.map(task => ({ task })),
+  archiveDateFolder: () => '2026-12-07',
   selectNumericShadowCanonicalPath: fs.selectNumericShadowCanonicalPath,
   findDuplicateTaskIds: fs.findDuplicateTaskIds, compareFileSourceOrder: fs.compareFileSourceOrder,
   resolveCanvasTaskLayout: fs.resolveCanvasTaskLayout,
@@ -60,6 +63,7 @@ const dependencies = {
 const Subject = Function(...Object.keys(dependencies), `${code}; return Subject;`)(...Object.values(dependencies));
 const root = '隔离待办', canvasPath = `${root}/白板/任务白板.canvas`;
 const oldPath = `${root}/白板/合成A.md`, newPath = `${root}/白板/合成A改名.md`;
+const backlinkPath = '引用笔记.md';
 class MemoryVault {
   files = new Map(); operations = [];
   constructor(hostUpdatesLinks) { this.hostUpdatesLinks = hostUpdatesLinks; }
@@ -86,6 +90,7 @@ class MemoryVault {
 }
 function fixture(hostUpdatesLinks = false) {
   const vault = new MemoryVault(hostUpdatesLinks);
+  vault.add(backlinkPath, `[[${oldPath.slice(0, -3)}|合成待办]]`);
   for (const [id, name] of [['qa-a', '合成A'], ['qa-b', '合成B']]) {
     vault.add(`${root}/白板/${name}.md`, fs.serializeFileTask({ id, title: name,
       detail: '仅合成资料', source: '文本', priority: 'P3' }, { sortKey: id === 'qa-a' ? 1 : 2 }));
@@ -96,10 +101,20 @@ function fixture(hostUpdatesLinks = false) {
     { id: 'qa-note', type: 'text', text: '合成便签', x: 900, y: 20 },
   ], edges: [{ id: 'qa-edge', fromNode: 'qa-a', toNode: 'qa-b' }] }));
   const subject = new Subject();
-  Object.assign(subject, { app: { vault }, settings: { taskNotesFolder: root, transparentUi: false },
+  const fileManager = {
+    async renameFile(file, path) {
+      const previous = file.path;
+      await vault.rename(file, path);
+      const backlink = vault.files.get(backlinkPath);
+      backlink.content = backlink.content.replace(previous.slice(0, -3), path.slice(0, -3));
+    },
+  };
+  Object.assign(subject, { app: { vault, fileManager }, settings: { taskNotesFolder: root, transparentUi: false },
     taskPaths: new Map(), taskMetadata: new Map(), conflictDisplayTasks: new Map(),
     longTermObjectPaths: new Map(), duplicateTaskPaths: new Map(),
     ensureFileSourceStructure: async () => {}, ensureTaskFolderStructure: async () => {},
+    targetFolder: () => `${root}/缓存工作台/待办列表`,
+    ensureFolder: async () => {},
     taskFolderIsUsable: () => true, scanLongTermObjects: async () => [],
     isArchivedMarkdownPath: p => p.startsWith(`${root}/归档/`),
     enqueueMarkdownMutation: fn => fn(), assertTaskIsWritable: () => {},
@@ -146,6 +161,24 @@ test('regression: rename without a host link rewrite must preserve layout and ed
   assert.equal(canvasAfter.nodes.find(n => n.id === 'qa-a').file, newPath);
   assert.deepEqual({ x: card.x, y: card.y, tone: card.tone, edges: after.canvasConnections.length },
     { x: 777, y: 333, tone: 'blue', edges: 1 });
+});
+
+test('rename, move and archive use the host API that rewrites external backlinks', async () => {
+  const { subject, vault } = fixture(true);
+  const movedPath = `${root}/缓存工作台/待办列表/合成A改名.md`;
+  const archivedPath = `${root}/归档/2026-12-07/合成A改名.md`;
+  const assertBacklink = path => {
+    assert.ok(vault.files.has(path));
+    assert.equal(vault.files.get(backlinkPath).content, `[[${path.slice(0, -3)}|合成待办]]`);
+  };
+
+  await subject.refreshFileIndex(false, false);
+  await subject.updateFileTask({ ...subject.workspaceState.canvasCards[0], title: '合成A改名' });
+  assertBacklink(newPath);
+  assert.equal(await subject.moveFileTaskById('qa-a', { location: 'todo' }), true);
+  assertBacklink(movedPath);
+  await subject.archiveFileTask('qa-a');
+  assertBacklink(archivedPath);
 });
 
 test('Canvas node IDs may differ from task IDs during a rename', async () => {
